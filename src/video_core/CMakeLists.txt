@@ -15,11 +15,13 @@ endif()
 add_library(video_core STATIC
     buffer_cache/buffer_base.h
     buffer_cache/buffer_cache_base.h
+    buffer_cache/command_arena.h
     buffer_cache/buffer_cache.cpp
     buffer_cache/buffer_cache.h
     buffer_cache/compute_write_grid.h
     buffer_cache/indirect_buffer.h
     buffer_cache/memory_tracker_base.h
+    buffer_cache/texel_view_cache.h
     buffer_cache/usage_tracker.h
     buffer_cache/virtual_range_cache.h
     buffer_cache/word_manager.h
@@ -98,6 +100,8 @@ add_library(video_core STATIC
     host1x/syncpoint_manager.h
     host1x/vic.cpp
     host1x/vic.h
+    host1x/vic_geometry.cpp
+    host1x/vic_geometry.h
     macro.cpp
     macro.h
     macro_memo.h
@@ -126,6 +130,7 @@ add_library(video_core STATIC
     guest_memory.h
     host_vsync.cpp
     host_vsync.h
+    inline_write_pieces.h
     invalidation_accumulator.h
     memory_manager.cpp
     memory_manager.h
@@ -150,6 +155,8 @@ add_library(video_core STATIC
     nx2_list_indirect_stats.h
     nx2_owed_words.h
     nx2_profile.h
+    nx2_render_view.cpp
+    nx2_render_view.h
     nx2_stutter_trace.cpp
     nx2_stutter_trace.h
     nx2_perf.h
@@ -165,6 +172,7 @@ add_library(video_core STATIC
     query_cache/query_cache_base.h
     query_cache/query_cache.h
     query_cache/query_stream.h
+    query_cache/stable_slots.h
     query_cache/types.h
     query_cache.h
     query_dma.h
@@ -209,10 +217,14 @@ add_library(video_core STATIC
     renderer_vulkan/framebuffer_limits.h
     renderer_vulkan/maxwell_to_vk.cpp
     renderer_vulkan/maxwell_to_vk.h
+    renderer_vulkan/mesh_fallback.h
     renderer_vulkan/mesh_vertex_input.h
     renderer_vulkan/nx2_list_slots.cpp
     renderer_vulkan/nx2_list_slots.h
     renderer_vulkan/pipeline_build.h
+    renderer_vulkan/fast_graphics_pipeline.h
+    renderer_vulkan/vk_pipeline_library.cpp
+    renderer_vulkan/vk_pipeline_library.h
     renderer_vulkan/pipeline_build_failure.cpp
     renderer_vulkan/pipeline_build_failure.h
     renderer_vulkan/pipeline_build_trace.h
@@ -227,6 +239,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_blit_screen.cpp
     renderer_vulkan/vk_blit_screen.h
     renderer_vulkan/vk_buffer_cache_base.cpp
+    renderer_vulkan/vk_buffer_arena.cpp
+    renderer_vulkan/vk_buffer_arena.h
     renderer_vulkan/vk_buffer_cache.cpp
     renderer_vulkan/vk_buffer_cache.h
     renderer_vulkan/vk_texel_buffer_range.h
@@ -240,6 +254,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_fsr4_upscaler.h
     vulkan_common/descriptor_limits.h
     vulkan_common/device_buffer_pool.h
+    vulkan_common/graphics_pipeline_library_policy.h
+    vulkan_common/integrated_vram_cap.h
     vulkan_common/ffx_files.h
     vulkan_common/ffx_runtime.cpp
     vulkan_common/ffx_runtime.h
@@ -253,6 +269,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_cooperative_hmma_test.h
     renderer_vulkan/vk_descriptor_buffer.cpp
     renderer_vulkan/vk_descriptor_buffer.h
+    renderer_vulkan/vk_depth_stencil_download.h
     renderer_vulkan/vk_descriptor_pool.cpp
     renderer_vulkan/vk_descriptor_pool.h
     renderer_vulkan/vk_fence_manager.cpp
@@ -267,6 +284,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_master_semaphore.h
     renderer_vulkan/vk_pipeline_cache.cpp
     renderer_vulkan/vk_pipeline_cache.h
+    renderer_vulkan/vk_pipeline_cache_data.h
     renderer_vulkan/vk_pipeline_cache_records.cpp
     renderer_vulkan/vk_pipeline_cache_records.h
     renderer_vulkan/vk_pipeline_binaries.cpp
@@ -275,28 +293,37 @@ add_library(video_core STATIC
     renderer_vulkan/vk_shader_cache_v2.h
     renderer_vulkan/vk_present_manager.cpp
     renderer_vulkan/vk_present_manager.h
+    renderer_vulkan/vk_present_recovery.h
     renderer_vulkan/vk_query_cache.cpp
     renderer_vulkan/vk_query_cache.h
+    renderer_vulkan/vk_query_copy.h
     renderer_vulkan/vk_rasterizer.cpp
     renderer_vulkan/vk_rasterizer.h
     renderer_vulkan/submission_policy.h
     renderer_vulkan/upload_batch.h
+    renderer_vulkan/vertex_bind_tracker.h
     renderer_vulkan/vk_render_pass_cache.cpp
     renderer_vulkan/vk_render_pass_cache.h
+    renderer_vulkan/vk_render_view.cpp
+    renderer_vulkan/vk_render_view.h
     renderer_vulkan/vk_resource_pool.cpp
     renderer_vulkan/vk_resource_pool.h
     renderer_vulkan/frame_pacer.h
     renderer_vulkan/vk_scheduler.cpp
     renderer_vulkan/vk_scheduler.h
     renderer_vulkan/fragment_barrier_state.h
+    renderer_vulkan/vk_shader_pool_reuse.h
     renderer_vulkan/vk_shader_util.cpp
     renderer_vulkan/vk_shader_util.h
     renderer_vulkan/vk_staging_buffer_pool.cpp
+    renderer_vulkan/vk_staging_buffer_entries.h
     renderer_vulkan/vk_staging_buffer_pool.h
+    renderer_vulkan/vk_stream_ring.h
     renderer_vulkan/vk_state_tracker.cpp
     renderer_vulkan/vk_state_tracker.h
     renderer_vulkan/vk_swapchain.cpp
     renderer_vulkan/vk_swapchain.h
+    renderer_vulkan/vk_wait_stall.h
     renderer_vulkan/vk_texture_cache.cpp
     renderer_vulkan/vk_texture_cache.h
     renderer_vulkan/vk_texture_cache_base.cpp
@@ -355,6 +382,8 @@ add_library(video_core STATIC
     shader_notify.h
     shader_stage_translation.cpp
     shader_stage_translation.h
+    stage_cache.cpp
+    stage_cache.h
     shader_warm/shader_archives.cpp
     shader_warm/shader_archives.h
     shader_warm/shader_warm_builder.cpp
@@ -367,9 +396,12 @@ add_library(video_core STATIC
     surface.h
     texture_cache/accelerated_swizzle.cpp
     texture_cache/accelerated_swizzle.h
+    texture_cache/attachmentless_render_area.h
+    texture_cache/clear_targets.h
     texture_cache/decode_bc.cpp
     texture_cache/decode_bc.h
     texture_cache/descriptor_table.h
+    texture_cache/dirty_layers.h
     texture_cache/formatter.cpp
     texture_cache/formatter.h
     texture_cache/format_lookup_table.cpp
@@ -381,10 +413,12 @@ add_library(video_core STATIC
     texture_cache/host_mip_limits.h
     texture_cache/image_info.cpp
     texture_cache/image_info.h
+    texture_cache/image_pool.h
     texture_cache/image_view_base.cpp
     texture_cache/image_view_base.h
     texture_cache/image_view_info.cpp
     texture_cache/image_view_info.h
+    texture_cache/image_view_slots.h
     texture_cache/render_targets.h
     texture_cache/samples_helper.h
     texture_cache/stale_pages.h
@@ -590,6 +624,7 @@ file(GLOB_RECURSE emission_sources CONFIGURE_DEPENDS RELATIVE "${lowering_source
      "${lowering_source_dir}/shader_recompiler/*.inc")
 list(FILTER emission_sources EXCLUDE REGEX "^shader_recompiler/backend/(glasm|glsl)/")
 list(APPEND emission_sources ${lowering_sources}
+     video_core/legends_za_upscale.h video_core/renderer_vulkan/legends_za_padding.h
      video_core/renderer_vulkan/pipeline_shader_emission.h video_core/shader_environment.cpp
      video_core/shader_environment.h)
 list(REMOVE_DUPLICATES emission_sources)
@@ -721,6 +756,35 @@ if (ENABLE_NVIDIA_DLSS)
     target_link_libraries(video_core PRIVATE version wintrust crypt32)
     target_compile_definitions(video_core PUBLIC EGLANTINE_STREAMLINE)
     message(STATUS "NVIDIA DLSS through Streamline: ${STREAMLINE_INCLUDE_DIR}")
+endif()
+
+# FlyHigh frame generation (renderer_vulkan/present/flyhigh_frame_gen.cpp): a neural network in its
+# own Apache-2.0 library, flyhigh.dll, loaded at run time from beside the
+# executable. Only its C header is compiled in; the model (CC BY-NC 4.0) is not shipped.
+cmake_dependent_option(ENABLE_FLYHIGH "Enable FlyHigh frame generation" ON
+                       "ENABLE_LSFG;ARCHITECTURE_x86_64;WIN32" OFF)
+set(LICHII_FLYHIGH_SDK "" CACHE PATH
+    "FlyHigh engine release directory with include/, lib/, LICENSE and NOTICE (empty: download the release)")
+if (ENABLE_FLYHIGH)
+    if (LICHII_FLYHIGH_SDK)
+        set(FLYHIGH_DIR "${LICHII_FLYHIGH_SDK}")
+        cpmutil_register_package(flyhigh "https://github.com/getflyhigh/flyhigh-engine"
+                                 "local (${LICHII_FLYHIGH_SDK})")
+    else()
+        AddJsonPackage(NAME flyhigh-windows DOWNLOAD_ONLY)
+        set(FLYHIGH_DIR "${flyhigh-windows_SOURCE_DIR}")
+    endif()
+    set_property(TARGET video_core PROPERTY FLYHIGH_RUNTIME_DIR "${FLYHIGH_DIR}")
+    target_sources(video_core PRIVATE
+        frame_gen/flyhigh_library.cpp
+        frame_gen/flyhigh_library.h
+        frame_gen/flyhigh_model.h
+        renderer_vulkan/present/flyhigh_frame_gen.cpp
+        renderer_vulkan/present/flyhigh_frame_gen.h
+    )
+    target_include_directories(video_core PRIVATE "${FLYHIGH_DIR}/include")
+    target_compile_definitions(video_core PUBLIC HAS_FLYHIGH)
+    message(STATUS "FlyHigh frame generation: ${FLYHIGH_DIR}/lib/flyhigh.dll")
 endif()
 
 create_target_directory_groups(video_core)
