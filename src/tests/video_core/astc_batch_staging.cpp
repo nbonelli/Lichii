@@ -174,6 +174,9 @@ TEST_CASE("ASTC batch: a staging upload out of memory submits the pending decode
     // Small card: device-local heaps limited to 256 MiB, read when the device is made.
     const ScopedEnv vram_limit{"EDEN_NX2_VRAM_LIMIT_MIB", "256"};
     const VideoCore::Tests::VulkanTestDevice test;
+    if (test.device->IsOptimalAstcSupported()) {
+        SKIP("Device supports native optimal ASTC; accelerated decode path is not used");
+    }
     RuntimeFixture f(*test.device);
     auto& runtime = f.runtime;
 
@@ -251,6 +254,9 @@ TEST_CASE("ASTC batch: a staging upload out of memory submits the pending decode
 TEST_CASE("ASTC batch: a burst of 25 decodes matches one submit per texture with fewer submits",
           "[astc_batch_staging]") {
     const VideoCore::Tests::VulkanTestDevice test;
+    if (test.device->IsOptimalAstcSupported()) {
+        SKIP("Device supports native optimal ASTC; accelerated decode path is not used");
+    }
     RuntimeFixture f(*test.device);
 
     for (const u32 dim : {64U, 256U}) {
