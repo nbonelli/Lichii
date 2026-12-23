@@ -692,17 +692,8 @@ bool AstcFlushOnly() {
     return flush_only;
 }
 
-/// Textures recorded before one host submit. 1 restores a submit per texture.
-u32 AstcFlushBatch() {
-    static const u32 batch = [] {
-        const char* value = std::getenv("EDEN_NX2_ASTC_FLUSH_BATCH");
-        if (value != nullptr && value[0] == '1' && value[1] == '\0') {
-            return u32{1};
-        }
-        return u32{8};
-    }();
-    return batch;
-}
+/// Textures recorded before one host submit.
+constexpr u32 kAstcFlushBatch = 8;
 
 /// Cap on staging bytes held by unsubmitted waiting decodes. StagingBufferPool can only
 /// reclaim the previous tick (#1993), so too much queued staging starves ReleaseMemoryLocked.
@@ -946,7 +937,7 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
     // Decodes record into the current command buffer. Their staging maps stay owned until the
     // GPU finishes that buffer's tick (IsFree), so several can share one submit. The input is
     // not reused while the tick is still current. EDEN_NX2_ASTC_FLUSH=0 waits for the host GPU
-    // to go idle instead of only submitting. EDEN_NX2_ASTC_FLUSH_BATCH=1 submits every texture.
+    // to go idle instead of only submitting.
     // Cap queued staging bytes so ReleaseMemoryLocked (#1993) is not starved by unsubmitted maps.
     if (!target.wait) {
         return;
@@ -954,7 +945,7 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
     ++queued_decodes;
     queued_bytes += map.mapped_span.size();
     AccountQueuedDecode(true, std::chrono::nanoseconds::zero());
-    if (queued_decodes >= AstcFlushBatch() || queued_bytes >= kMaxQueuedAstcBytes) {
+    if (queued_decodes >= kAstcFlushBatch || queued_bytes >= kMaxQueuedAstcBytes) {
         SubmitQueuedDecodes();
     }
 }
