@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -24,6 +25,7 @@
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_frame_dump.h"
+#include "video_core/renderer_vulkan/vk_frame_dump_readback.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
@@ -318,10 +320,27 @@ size_t FirstSampledLevel(std::span<const size_t> level_bytes, size_t limit) {
     return 0;
 }
 
+std::optional<u32> ParseFrameDumpFirstPass(std::string_view value) {
+    if (value.empty()) {
+        return std::nullopt;
+    }
+    u32 pass{};
+    const auto end = value.data() + value.size();
+    const auto [ptr, ec] = std::from_chars(value.data(), end, pass);
+    return ec == std::errc{} && ptr == end ? std::optional{pass} : std::nullopt;
+}
+
 FrameDump::FrameDump(const Device& device_, MemoryAllocator& memory_allocator_,
                      Scheduler& scheduler_)
     : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
       size_cap{SIZE_CAP} {
+    if (const char* const value = std::getenv("EDEN_NX2_FRAME_DUMP_FIRST_PASS")) {
+        if (const auto pass = ParseFrameDumpFirstPass(value)) {
+            first_pass = *pass;
+        } else {
+            LOG_WARNING(Render_Vulkan, "Ignoring invalid EDEN_NX2_FRAME_DUMP_FIRST_PASS");
+        }
+    }
     const char* const dir = std::getenv("EDEN_NX2_FRAME_DUMP");
     if (!dir || *dir == '\0') {
         return;
@@ -524,6 +543,12 @@ bool FrameDump::RecordSampled(const Sampled& texture, u32 index, std::string nam
                               std::string tags) {
     tags += SamplerJson(texture.sampler);
     const Image& image = *texture.view->BackingImage();
+    if (texture.tic_raw) {
+        const auto& raw = *texture.tic_raw;
+        tags += fmt::format(
+            R"(,"tic_raw":["{:016x}","{:016x}","{:016x}","{:016x}"],"guest_format":"{}","native_tiling":{})",
+            raw[0], raw[1], raw[2], raw[3], image.info.format, image.info.native_tiling);
+    }
     const auto skip = [&](std::string_view reason) {
         const auto& info = image.info;
         Enqueue({.tags = fmt::format(
@@ -617,11 +642,15 @@ void FrameDump::NoteDispatchSampled(u64 shader_hash, std::span<const Sampled> te
 bool FrameDump::NoteBuffers(bool compute, std::span<const u64> shader_hashes,
                             std::span<BoundBuffer> buffers) {
     bool recorded = false;
+    static constexpr std::array<const char*, 4> types{"uniform", "storage", "vertex", "index"};
     for (BoundBuffer& buffer : buffers) {
-        const size_t program = compute ? 0 : buffer.stage + 1;
+        // Vertex and index buffers belong to the draw, so they take the vertex shader's hash.
+        const size_t program =
+            compute ? 0 : (buffer.buffer_kind >= 2 ? 1 : buffer.stage + 1);
         const u64 shader = program < shader_hashes.size() ? shader_hashes[program] : 0;
-        const std::tuple<u64, bool, u32, u64, u32> key{shader, buffer.storage, buffer.index,
-                                                       buffer.device_addr, buffer.size};
+        const std::tuple<u64, bool, u32, u64, u32, u32> key{shader,        buffer.storage,
+                                                           buffer.index,  buffer.device_addr,
+                                                           buffer.size,   buffer.buffer_kind};
         if (std::ranges::find(seen_buffers, key) != seen_buffers.end()) {
             continue;
         }
@@ -632,7 +661,8 @@ bool FrameDump::NoteBuffers(bool compute, std::span<const u64> shader_hashes,
         const bool from_host = buffer.guest.empty();
         std::string tags = fmt::format(
             R"("kind":"buffer",{},"stage":{},"shader":"{:016x}","type":"{}","index":{},"written":{},"gpu_addr":"{:#x}","device_addr":"{:#x}","bound_size":{},"size":{},"gpu_modified":{},"source":"{}")",
-            owner, buffer.stage, shader, buffer.storage ? "storage" : "uniform", buffer.index,
+            owner, buffer.stage, shader,
+            types[std::min<size_t>(buffer.buffer_kind, types.size() - 1)], buffer.index,
             buffer.written, buffer.gpu_addr, buffer.device_addr, buffer.bound_size, buffer.size,
             buffer.gpu_modified, from_host ? "host" : "guest");
         if (!from_host) {
@@ -675,6 +705,10 @@ bool FrameDump::EndPass() {
         return false;
     }
     pass_framebuffer = nullptr;
+    if (!IncludesGraphicsPass()) {
+        ++pass_index;
+        return false;
+    }
     std::string shaders;
     for (const u64 hash : pass_hashes) {
         shaders += fmt::format("{}\"{:016x}\"", shaders.empty() ? "" : ",", hash);
@@ -695,6 +729,9 @@ bool FrameDump::EndPass() {
 
 void FrameDump::CaptureDispatch(u64 shader_hash, std::span<ImageView* const> written) {
     const u32 dispatch = dispatches++;
+    if (Focused()) {
+        return;
+    }
     for (u32 slot = 0; slot < written.size(); ++slot) {
         const auto target = written[slot] ? MakeTarget(*written[slot], slot) : std::nullopt;
         if (!target) {
@@ -729,7 +766,6 @@ bool FrameDump::Record(const Target& target, std::string name, std::string tags)
         truncated = true;
         return false;
     }
-    recorded_bytes += size;
     vk::Buffer buffer = memory_allocator.CreateBuffer(
         VkBufferCreateInfo{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -753,8 +789,7 @@ bool FrameDump::Record(const Target& target, std::string name, std::string tags)
         .imageOffset{0, 0, 0},
         .imageExtent{target.width, target.height, target.depth},
     };
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([image = target.image, destination = *buffer, copy](vk::CommandBuffer cmdbuf) {
+    auto copy_image = [image = target.image, destination = *buffer, copy](vk::CommandBuffer cmdbuf) {
         const VkMemoryBarrier before{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
@@ -772,10 +807,14 @@ bool FrameDump::Record(const Target& target, std::string name, std::string tags)
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0,
                                after);
-    });
-    pending_bytes += size;
-    readbacks.push_back({std::move(buffer), target, std::move(name), std::move(tags)});
-    return true;
+    };
+    return RecordFrameDumpReadback(
+        readbacks, Readback{std::move(buffer), target, std::move(name), std::move(tags)}, [&] {
+            scheduler.RequestOutsideRenderPassOperationContext();
+            scheduler.Record(std::move(copy_image));
+            pending_bytes += size;
+            recorded_bytes += size;
+        });
 }
 
 bool FrameDump::RecordBuffer(VkBuffer source, u32 offset, u32 size, std::string tags) {
@@ -783,7 +822,6 @@ bool FrameDump::RecordBuffer(VkBuffer source, u32 offset, u32 size, std::string 
         truncated = true;
         return false;
     }
-    recorded_bytes += size;
     vk::Buffer buffer = memory_allocator.CreateBuffer(
         VkBufferCreateInfo{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -793,8 +831,7 @@ bool FrameDump::RecordBuffer(VkBuffer source, u32 offset, u32 size, std::string 
         },
         MemoryUsage::Download);
     const VkBufferCopy copy{.srcOffset = offset, .dstOffset = 0, .size = size};
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([source, destination = *buffer, copy](vk::CommandBuffer cmdbuf) {
+    auto copy_buffer = [source, destination = *buffer, copy](vk::CommandBuffer cmdbuf) {
         const VkMemoryBarrier before{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
@@ -812,15 +849,21 @@ bool FrameDump::RecordBuffer(VkBuffer source, u32 offset, u32 size, std::string 
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0,
                                after);
-    });
-    pending_bytes += size;
-    readbacks.push_back({.buffer = std::move(buffer),
-                         .target = {},
-                         .name = {},
-                         .tags = std::move(tags),
-                         .raw = true,
-                         .bytes = size});
-    return true;
+    };
+    return RecordFrameDumpReadback(
+        readbacks,
+        Readback{.buffer = std::move(buffer),
+                 .target = {},
+                 .name = {},
+                 .tags = std::move(tags),
+                 .raw = true,
+                 .bytes = size},
+        [&] {
+            scheduler.RequestOutsideRenderPassOperationContext();
+            scheduler.Record(std::move(copy_buffer));
+            pending_bytes += size;
+            recorded_bytes += size;
+        });
 }
 
 void FrameDump::DrainIfFull() {
@@ -1161,7 +1204,9 @@ void FrameDump::TickFrame() {
         shader_manifest.open(directory / "shaders" / "shaders.jsonl", std::ios::trunc);
     }
     const u64 frame = schedule.Frame();
-    manifest << fmt::format(R"({{"kind":"frame","frame":{},"seconds":{:.3f}}})", frame, elapsed)
+    manifest << fmt::format(R"({{"kind":"frame","frame":{},"seconds":{:.3f}{}}})", frame,
+                            elapsed, Focused() ? fmt::format(",\"first_graphics_pass\":{}", first_pass)
+                                               : std::string{})
              << '\n';
     writer = std::thread{[this] { WriterLoop(); }};
     LOG_INFO(Render_Vulkan, "Frame dump: capturing frame {} ({:.1f} s after boot){} into {}", frame,
